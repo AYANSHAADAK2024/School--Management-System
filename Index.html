@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="bn"><head><meta charset="utf-8"><base target="_top">
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+<style>
+:root{--bg:#eef3f1;--card:#fff;--ink:#132a24;--main:#0f5c4a;--line:#c5d5cf}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1a17;--card:#162622;--ink:#e6f0ec;--main:#3f9c83;--line:#2f4a42}}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 'Hind Siliguri',system-ui,sans-serif}
+header{background:var(--main);color:#fff;padding:12px 16px;font-size:20px;font-weight:700}
+main{max-width:960px;margin:auto;padding:12px}
+nav,.row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;margin:10px 0;overflow-x:auto}
+input,select,textarea,button{font:inherit;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)}
+textarea{width:100%;box-sizing:border-box}
+button{background:var(--main);color:#fff;cursor:pointer}
+table{border-collapse:collapse;width:100%}td,th{border:1px solid var(--line);padding:5px;text-align:left}
+td input{width:70px}h3{margin:0 0 6px}
+</style></head><body>
+<header>School Management System</header><main id="app"></main>
+<script>
+let token='',S,tab='',E;
+const GEN='সাধারণ', subs2=()=>S.type2.length?[...S.subjects,GEN]:S.subjects;
+const $=id=>document.getElementById(id), v=id=>$(id).value.trim();
+const h=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const call=(a,d)=>new Promise((ok,no)=>google.script.run.withSuccessHandler(ok).withFailureHandler(e=>{alert(e.message);no(e)}).api(a,token,d));
+const inp=(id,ph,type='text')=>`<input id="${id}" placeholder="${ph}" type="${type}">`;
+const sel=(id,list,label)=>`<select id="${id}"><option value="">${label}</option>${list.map(x=>`<option value="${h(x.id||x.name||x)}">${h(x.name||x)}</option>`).join('')}</select>`;
+const btn=(t,fn)=>`<button onclick="${fn}">${t}</button>`;
+const box=(t,b)=>`<section><h3>${t}</h3>${b}</section>`;
+
+let role='teacher';
+function pickRole(r){role=r;loginView()}
+function loginView(){
+  const name=role==='admin'?'Admin':'Teacher';
+  $('app').innerHTML=`<nav>${['admin','teacher'].map(r=>`<button onclick="pickRole('${r}')" aria-pressed="${r===role}" style="flex:1;${r===role?'':'background:var(--card);color:var(--ink)'}">${r==='admin'?'Admin':'Teacher'} Login</button>`).join('')}</nav>`+box(name+' Login',`<div class="row">${inp('id','ID')}${inp('pw','Password','password')}${btn('Login','login()')}</div>`)+
+  (role!=='admin'?'<p>Password ভুলে গেলে Admin-কে reset করতে বলুন।</p>':box('Password ভুলে গেছেন?',`<div class="row">${inp('fid','ID')}${btn('Email-এ কোড পাঠান','forgot()')}</div><div class="row">${inp('code','কোড')}${inp('np','নতুন password','password')}${btn('Password বদলান','reset()')}</div>`));
+}
+async function login(){token=(await call('login',{id:v('id'),pass:$('pw').value,role})).token;await load()}
+async function forgot(){await call('forgot',{id:v('fid')});alert('ID ও email ঠিক থাকলে কোড পাঠানো হয়েছে')}
+async function reset(){await call('reset',{id:v('fid'),code:v('code'),pass:$('np').value});alert('Password বদলেছে')}
+async function load(){
+  try{S=await call('state')}catch(e){if(e.message.includes('আগে password'))passView();return}
+  tab=tab||(S.me.role==='admin'?'setup':'marks');draw();
+}
+function passView(){$('app').innerHTML=box('নতুন password দিন',inp('cp','কমপক্ষে ৮ অক্ষর','password')+btn('Save','changePass()'))}
+async function changePass(){await call('password',{pass:$('cp').value});await load()}
+
+const LISTS={terms:'Evaluation',typeNames:'Type',type2:'Type 2 (Subject লাগে না)',classes:'Class',sections:'Section',subjects:'Subject'};
+const items=(list,label)=>S[list].map((x,i)=>`<div class="row">${label(x)} ${btn('×',`remove('${list}',${i})`)}</div>`).join('');
+let past=[];
+function go(k){if(k!==tab){past.push(tab);tab=k}draw()}
+function back(){if(past.length)tab=past.pop();draw()}
+function home(){go(S.me.role==='admin'?'setup':'marks')}
+function logout(){token='';tab='';past=[];E=null;last={};loginView()}
+function draw(){
+  const admin=S.me.role==='admin';
+  const tabs=admin?{setup:'Setup',teachers:'Teacher',students:'Student',marks:'Marks',report:'Report',layout:'Marksheet layout',sites:'Website',fees:'Fees Collection',feerep:'Fees Report'}:{marks:'Marks',students:'Student',sites:'Website',fees:'Fees Collection',...(S.feeReport?{feerep:'Fees Report'}:{})};
+  let p='';
+  if(tab==='setup'){
+    p=Object.entries(LISTS).map(([k,t])=>box(t,items(k,x=>h(x))+inp('n_'+k,'নতুন '+t)+btn('Add',`add('${k}',v('n_${k}'))`))).join('')+
+    box('Class অনুযায়ী Evaluation, Type, Subject, Section',`<div class="row">${sel('mc',S.classes,'Class')}${sel('me',S.terms,'Evaluation')}${sel('mt',S.typeNames,'Type')}${sel('ms',[{id:'*',name:'সব Subject'},...S.subjects],'Subject')}${sel('mx',[{id:'*',name:'সব Section'},...S.sections],'Section')}${btn('যোগ করুন','addMap()')}</div>`+items('map',m=>h([m.c,m.term,m.type,m.sub,m.sec].join(' | '))))+
+    box('Type 2: Subject ছাড়া (Class, Evaluation, Section)',`<div class="row">${sel('nc',S.classes,'Class')}${sel('ne',S.terms,'Evaluation')}${sel('nt',S.type2,'Type 2')}${sel('nx',[{id:'*',name:'সব Section'},...S.sections],'Section')}${btn('যোগ করুন','addMap2()')}</div>`)+
+    box('Type 2-এর column',`<div class="row">${sel('vc',S.classes,'Class')}${sel('ve',S.terms,'Evaluation')}${sel('vk',S.type2,'Type 2')}${btn('দেখুন','showCols()')}</div><div id="vf"></div>`)+
+    box('Marks দেওয়ার সময়সীমা',Object.entries(S.window).filter(([k])=>k[0]==='[').map(([k,w])=>`<div>${h(JSON.parse(k).join(' - '))}: ${h(new Date(w.from).toLocaleString()+' থেকে '+new Date(w.to).toLocaleString())}</div>`).join('')+`<div class="row">${sel('we',S.terms,'Evaluation')}${sel('wk',[],'Type')}<label>শুরু ${inp('wf','','datetime-local')}</label><label>শেষ ${inp('wt2','','datetime-local')}</label>${btn('Save','saveWindow()')}</div>`)+
+    box('Maximum marks set করুন',`<div class="row">${sel('xc',S.classes,'Class')}${sel('xt',S.terms,'Evaluation')}${sel('xk',[],'Type')}${sel('xs',subs2(),'Subject')}${inp('xn','Maximum marks','number')}${btn('Set করুন','setMax()')}</div>`+Object.entries(S.max).flatMap(([k,o])=>Object.entries(o).map(([t,n])=>`<div>${h(JSON.parse(k).join(' | '))} | ${h(t)}: <b>${n}</b></div>`)).join(''));
+  }
+  if(tab==='teachers'){
+    setTimeout(()=>$('app').insertAdjacentHTML('beforeend',box('Student details-এর দায়িত্ব',`<div class="row">${sel('dt',S.teachers,'Teacher')}${sel('dc',S.classes,'Class')}${sel('ds',S.sections,'Section')}${btn('Assign','assignStu()')}</div>`+items('sassign',a=>h([a.t,a.c,a.s].join(' | '))))));
+    p=box('Teacher যোগ',`<div class="row">${inp('tid','Teacher ID')}${inp('tname','নাম')}${inp('tmail','Email','email')}${inp('tpw','Default password')}${btn('Save','addTeacher()')}</div>${S.teachers.map((t,i)=>`<div class="row">${h(t.id)} — ${h(t.name)} ${btn('Edit',`editT(${i})`)}${btn('Password Reset',`resetPw(${i})`)}${btn('Delete',`delT(${i})`)}</div>`).join('')}`)+
+    box('Excel থেকে Teacher upload',`<p>শিরোনাম: ID, Name, Default Password, Email (ঐচ্ছিক)। Password কমপক্ষে ৬ অক্ষর।</p><div class="row">${btn('Excel নমুনা download','tSample()')}<input type="file" id="txl" accept=".xlsx,.xls,.csv">${btn('Upload','tUpload()')}</div>`)+
+    box('দায়িত্ব দিন',`<div class="row">${sel('at',S.teachers,'Teacher')}${sel('ac',S.classes,'Class')}${sel('as',S.sections,'Section')}${sel('ae',S.terms,'Evaluation')}${sel('ak',[],'Type')}${sel('au',S.subjects,'Subject')}${btn('Assign','assign()')}</div><p><b>Type 2 (Subject ছাড়া)</b></p><div class="row">${sel('bt',S.teachers,'Teacher')}${sel('bc',S.classes,'Class')}${sel('bs',S.sections,'Section')}${sel('be',S.terms,'Evaluation')}${sel('bk',[],'Type 2')}${btn('Assign','assign2()')}</div>`+items('assign',a=>h([a.t,a.c,a.s,a.term||'সব evaluation',a.kind||'সব type',a.sub].join(' | ')))+btn('সব Sheet tab আপডেট','syncAll()'));
+  }
+  if(tab==='students'){
+    const secs=admin?S.sections:[...new Set(S.sassign.map(a=>a.s))], classes=admin?S.classes:[...new Set(S.sassign.map(a=>a.c))];
+    p=box('Student search',`<div class="row">${sel('qc',S.classes,'সব Class')}${sel('qs',S.sections,'সব Section')}${inp('qq',admin?'নাম, Roll, মোবাইল...':'নামের অন্তত ৩টি অক্ষর')}${btn('Search','search()')}</div><div id="found"></div>`);
+    if(admin||S.sassign.length)p+=box(admin?'Student যোগ / আপডেট':'Student যোগ',`${sel('uc',classes,'Class')}<div class="row">${sel('f0',secs,'Section')}${['Roll','Name',...S.sfields].map((f,i)=>`<input class="sf" id="f${i+1}" placeholder="${h(f)}">`).join('')}${btn('Save','saveStudent()')}</div><p>Bulk: ${h(['Section','Roll','Name',...S.sfields].join(', '))}</p><div class="row">${btn('Excel নমুনা download','sample()')}<input type="file" id="xl" accept=".xlsx,.xls,.csv">${btn('Excel upload','uploadExcel()')}</div><p>অথবা নিচে paste করুন</p><textarea id="bulk" rows="6"></textarea>${btn('Upload / Update','upload()')}`);
+    if(admin)p+=box('Student-এর field (comma দিয়ে; Section, Roll, Name সবসময় থাকবে)',inp('sfl','Father, Mother, Mobile')+btn('Save field','saveFields()'))+
+      box('Class-এর Google Sheet',`<div class="row">${sel('sc',S.classes,'Class')}${inp('su','Google Sheet URL')}${btn('যুক্ত করুন','setSheet()')}</div>`);
+    if(admin)setTimeout(()=>$('sfl').value=S.sfields.join(', '));
+  }
+  if(tab==='marks'||tab==='report'){
+    const uniq=k=>admin?k==='sub'?subs2():S[{c:'classes',s:'sections',term:'terms'}[k]]:[...new Set(S.assign.flatMap(a=>k==='term'&&!a.term?S.terms:[a[k]]))];
+    p=box(tab==='marks'?'Marks entry / update':'Evaluation report',`<div class="row">${sel('term',uniq('term'),'Evaluation')}${sel('cls',uniq('c'),'Class')}${sel('sec',uniq('s'),'Section')}${tab==='marks'?sel('sub',uniq('sub'),'Subject')+sel('kind',[],'Type'):''}${btn('দেখুন',tab==='marks'?'entry()':'report()')}</div><div id="out"></div>`);
+  }
+  if(tab==='layout'){
+    p=box('Marksheet layout',`<p>HTML layout (ঐচ্ছিক). ব্যবহার করুন: {{name}} {{roll}} {{father}} {{class}} {{section}} {{term}} {{table}} {{total}} {{gpa}} {{grade}}</p><input type="file" id="lh" accept=".html,.htm"><p>অথবা/সাথে background ছবি (প্যাড/ডিজাইন, A4, ১MB-এর কম)</p><input type="file" id="lb" accept="image/*"><p>ওপর থেকে ফাঁকা জায়গা (mm)</p>${inp('lt','40','number')}<p>Grade নিয়ম (শতকরা:Grade:Point)</p><textarea id="lg" rows="7"></textarea>${btn('Save layout','saveLayout()')}`);
+    setTimeout(showLayout);
+  }
+  if(tab==='sites'){
+    p=box('Autofill website',S.sites.map((s,i)=>`<div class="row"><a href="${h(s.url)}" target="_blank" rel="noopener">${h(s.name)}</a>${admin?btn('Mapping',`mapping(${i})`)+btn('×',`remove('sites',${i})`):''}</div>`).join('')||'কোনো website নেই')+
+    '<div id="map"></div>'+(admin?box('Website যোগ ও অনুমতি',`<div class="row">${inp('wn','নাম')}${inp('wu','https://...')}</div>${S.teachers.map(t=>`<label><input type="checkbox" class="wt" value="${h(t.id)}"> ${h(t.name)}</label><br>`).join('')}${btn('Add','addSite()')}`):'');
+  }
+  if(tab==='fees')p=feesView();
+  if(tab==='feerep')p=sumView()+repView();
+  $('app').innerHTML=`<nav>${btn('← Back','back()')}${btn('Home','home()')}${Object.entries(tabs).map(([k,t])=>btn(t,`go('${k}')`)).join('')}${btn('Logout',"logout()")}</nav>`+p;
+}
+const maxOf=(c,term,sub,f)=>(S.max[JSON.stringify([c,term,sub])]||{})[f.name]||f.max;
+function showMax(){
+  const c=v('xc'),term=v('xt'),sub=v('xs'),kind=v('xk');if(!c||!term||!sub||!kind)return alert('সব বাছাই করুন');
+  const t=S.types.find(t=>t.name===term);
+  $('xf').innerHTML=t.fields.filter(f=>f.name===kind).map(f=>`<div class="row">${h(f.name)} <input class="xm" type="number" min="1" data-f="${h(f.name)}" value="${maxOf(c,term,sub,f)}"></div>`).join('')+btn('Maximum marks save','saveMax()');
+  E={max:{cls:c,term,sub,type:term}};
+}
+async function saveMax(){
+  const vals={};document.querySelectorAll('.xm').forEach(e=>vals[e.dataset.f]=e.value);
+  await call('setMax',{...E.max,vals});E=null;alert('জমা হয়েছে');await load();
+}
+async function assign(){
+  const value={t:v('at'),c:v('ac'),s:v('as'),sub:v('au'),term:v('ae'),kind:v('ak')};
+  if(Object.values(value).some(x=>!x))return alert('সব বাছাই করুন');
+  await add('assign',value);
+}
+async function assign2(){
+  const value={t:v('bt'),c:v('bc'),s:v('bs'),sub:GEN,term:v('be'),kind:v('bk')};
+  if(Object.values(value).some(x=>!x))return alert('সব বাছাই করুন');
+  await add('assign',value);
+}
+async function saveWindow(){
+  const iso=x=>x?new Date(x).toISOString():'';
+  await call('window',{term:v('we'),kind:v('wk'),from:iso(v('wf')),to:iso(v('wt2'))});await load();
+}
+let F=[];
+async function assignStu(){
+  const value={t:v('dt'),c:v('dc'),s:v('ds')};
+  if(Object.values(value).some(x=>!x))return alert('সব বাছাই করুন');
+  await add('sassign',value);
+}
+async function search(){
+  F=await call('search',{cls:v('qc'),sec:v('qs'),q:v('qq')});
+  const admin=S.me.role==='admin', cols=['Class','Section','Roll','Name',...(admin?S.sfields:[])];
+  $('found').innerHTML=F.length?`<div id="det"></div><table><tr>${[...cols,...(admin?['']:[])].map(x=>`<th>${h(x)}</th>`).join('')}</tr>${F.map((r,i)=>`<tr>${cols.map((c,j)=>`<td>${j===3?`<a href="#" onclick="details(${i});return false" style="color:var(--main);font-weight:700">${h(r[j])}</a>`:h(r[j])}</td>`).join('')}${admin?`<td>${btn('Edit',`editStu(${i})`)}${btn('Delete',`delStu(${i})`)}</td>`:''}</tr>`).join('')}</table>`:'কিছু পাওয়া যায়নি';
+}
+function details(i){
+  $('det').innerHTML=box(h(F[i][3]),['Class','Section','Roll','Name',...S.sfields].map((k,j)=>`<div><b>${h(k)}:</b> ${h(F[i][j])}</div>`).join(''));
+  $('det').scrollIntoView();
+}
+function editStu(i){const[c,...r]=F[i];$('uc').value=c;r.forEach((x,j)=>$('f'+j).value=x);$('uc').scrollIntoView()}
+async function delStu(i){const r=F[i];if(confirm(r[3]+' কে মুছবেন?')){await call('delStudent',{cls:r[0],sec:r[1],roll:r[2]});await search()}}
+async function saveStudent(){
+  const text=[v('f0'),...[...document.querySelectorAll('.sf')].map(e=>e.value.trim())].join('\t');
+  const r=await call('students',{cls:v('uc'),text});alert(r.skip?'এই Roll আগে থেকেই আছে। আপডেট শুধু Admin করতে পারবেন':'Save হয়েছে');
+}
+async function saveFields(){await call('fields',{fields:v('sfl').split(',')});await load()}
+let K;
+function showClass(){
+  const c=v('gc'),cfg=S.ccfg[c]||{sections:[],subjects:[]};
+  const evals=S.terms.map(n=>`<div><b>${h(n)}:</b> ${typesOf(n).map(t=>{const k=JSON.stringify([n,t]);return `<label><input type="checkbox" class="g_evals" value="${h(k)}" ${(cfg.evals||[]).includes(k)?'checked':''}> ${h(t)}</label>`}).join(' ')}</div>`).join('');
+  const checks=(key,title)=>`<p><b>${title}</b></p>`+S[key].map(x=>`<label><input type="checkbox" class="g_${key}" value="${h(x)}" ${cfg[key].includes(x)?'checked':''}> ${h(x)}</label> `).join('');
+  $('gf').innerHTML=c?checks('sections','Section')+checks('subjects','Subject')+'<p><b>Evaluation ও Type</b></p>'+evals+btn('Class save','saveClass()'):'';
+}
+async function saveClass(){
+  const get=k=>[...document.querySelectorAll('.g_'+k+':checked')].map(x=>x.value);
+  await call('classSetup',{cls:v('gc'),sections:get('sections'),subjects:get('subjects'),evals:get('evals')});alert('জমা হয়েছে');await load();
+}
+/* Class বাছলে শুধু সেই class-এর section ও subject দেখায় */
+const PAIRS={xc:{xs:'subjects'},ac:{as:'sections',au:'subjects'},dc:{ds:'sections'},bc:{bs:'sections'},uc:{f0:'sections'},cls:{sec:'sections',sub:'subjects'},qc:{qs:'sections'}};
+document.addEventListener('change',e=>{
+  if(e.target.id==='gc')return showClass();
+  const pair=PAIRS[e.target.id];if(!pair)return;
+  for(const id in pair){
+    const list=(S.ccfg[e.target.value]||{})[pair[id]]||[], el=$(id);if(!el)continue;
+    [...el.options].forEach(o=>o.hidden=o.disabled=!!(o.value&&list.length&&!list.includes(o.value)));
+    if(el.selectedOptions[0]&&el.selectedOptions[0].disabled)el.value='';
+  }
+});
+function showSubs(){
+  K={cls:v('kc'),type:v('ky'),kind:v('kk')};if(!K.cls||!K.type||!K.kind)return alert('সব বাছাই করুন');
+  const on=S.csub[JSON.stringify([K.cls,K.type,K.kind])]||[];
+  const mine=(S.ccfg[K.cls]||{}).subjects||[];
+  $('kf').innerHTML=(mine.length?mine:S.subjects).map(s=>`<label><input type="checkbox" class="ks" value="${h(s)}" ${on.includes(s)?'checked':''}> ${h(s)}</label><br>`).join('')+btn('Subject save','saveSubs()');
+}
+async function saveSubs(){await call('classSubjects',{...K,subs:[...document.querySelectorAll('.ks:checked')].map(x=>x.value)});alert('জমা হয়েছে');await load()}
+async function setMax(){
+  const cls=v('xc'),term=v('xt'),kind=v('xk'),sub=v('xs'),n=Number(v('xn'));
+  if(!cls||!term||!kind||!sub||!(n>0))return alert('সব বাছুন ও নম্বর লিখুন');
+  await call('setMax',{cls,term,sub,type:term,vals:{[kind]:n}});alert('Set হয়েছে');await load();
+}
+async function add(list,value){await call('add',{list,value});await load()}
+async function remove(list,index){if(confirm('মুছবেন?')){await call('remove',{list,index});await load()}}
+const typesOf=n=>((S.types.find(t=>t.name===n)||{}).fields||[]).map(f=>f.name);
+async function delType(i,j){const name=S.terms[i];if(confirm('Type মুছবেন?')){await call('delType',{name,type:typesOf(name)[j]});await load()}}
+/* Class ও Evaluation অনুযায়ী dropdown ছাঁটাই */
+const uses=(c,term,t)=>{const l=(S.ccfg[c]||{}).evals||[];return !l.length||l.includes(JSON.stringify([term,t]))};
+document.addEventListener('change',e=>{
+  [['cls','term','kind'],['kc','ky','kk'],['xc','xt','xk'],['ac','ae','ak'],['bc','be','bk'],['','we','wk']].forEach(([ci,ti,ki])=>{
+    if(e.target.id!==ci&&e.target.id!==ti)return;
+    const c=ci&&$(ci)?$(ci).value:'', term=$(ti), kind=ki&&$(ki);if(!term)return;
+    [...term.options].forEach(o=>o.hidden=o.disabled=!!(o.value&&c&&!typesOf(o.value).some(t=>uses(c,o.value,t))));
+    if(term.selectedOptions[0].disabled)term.value='';
+    if(kind){const old=kind.value;kind.innerHTML='<option value="">Type</option>'+typesOf(term.value).filter(t=>(!c||uses(c,term.value,t))&&(ki!=='ak'||!S.type2.includes(t))&&(ki!=='bk'||S.type2.includes(t))&&(ki!=='kind'||S.me.role==='admin'||S.assign.some(a=>a.c===c&&(!a.term||a.term===term.value)&&(!a.kind||a.kind===t)))).map(x=>`<option value="${h(x)}">${h(x)}</option>`).join('');kind.value=old;if(kind.selectedIndex<0)kind.value=''}
+  });
+});
+async function addEval(){
+  if(!v('en'))return alert('Evaluation নাম দিন');
+  await call('term',{name:v('en'),types:v('et').split(',')});await load();
+}
+async function addMap(){
+  await call('addMap',{c:v('mc'),term:v('me'),type:v('mt'),sub:v('ms'),sec:v('mx')});await load();
+}
+async function addMap2(){
+  await call('addMap',{c:v('nc'),term:v('ne'),type:v('nt'),sub:GEN,sec:v('nx')});await load();
+}
+/* Type 2 বাছলে Subject নিজে থেকেই 'সাধারণ' হয় */
+document.addEventListener('change',e=>{if(e.target.id==='kind'&&S.type2.includes(e.target.value))$('sub').value=GEN});
+async function syncAll(){await call('syncAll');alert('Sheet tab আপডেট হয়েছে')}
+const heads=()=>['Section','Roll','Name',...S.sfields];
+function sample(){
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([heads()]),'Students');
+  XLSX.writeFile(wb,'students.xlsx');
+}
+async function uploadExcel(){
+  const file=$('xl').files[0], cls=v('uc');
+  if(!cls||!file)return alert('Class ও Excel ফাইল বাছুন');
+  const wb=XLSX.read(await file.arrayBuffer(),{type:'array'});
+  const rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:false,defval:''});
+  const low=x=>String(x).trim().toLowerCase(), top=(rows[0]||[]).map(low), at=heads().map(n=>top.indexOf(low(n)));
+  if(at.slice(0,3).includes(-1))return alert('প্রথম সারিতে Section, Roll, Name শিরোনাম থাকতে হবে');
+  const lines=rows.slice(1).map(r=>at.map(i=>i<0?'':String(r[i]).replace(/[\t\r\n]+/g,' ').trim())).filter(r=>r[0]&&r[1]&&r[2]);
+  if(!lines.length)return alert('কোনো student পাওয়া যায়নি');
+  if(!confirm('Class '+cls+': '+lines.length+' জন student upload করবেন?'))return;
+  const n=await call('students',{cls,text:lines.map(r=>r.join('\t')).join('\n')});
+  alert(n+' জন upload / update হয়েছে');$('xl').value='';
+}
+function colsOf(c,term,kind,sub){
+  const list=(S.cols[JSON.stringify([c,term,kind])]||[]).filter(x=>sub===GEN&&x.sub===GEN);
+  if(list.length)return list.map(x=>({name:kind+'::'+x.id,label:x.name,max:x.max}));
+  if(sub===GEN)return [];
+  return [{name:kind,label:kind,max:maxOf(c,term,sub,{name:kind,max:100})}];
+}
+let C;
+const colRow=c=>`<div class="row cr" data-id="${h(c.id||'')}"><input class="cn" placeholder="Column নাম" value="${h(c.name||'')}"><button onclick="this.parentNode.remove()">Delete</button></div>`;
+function showCols(){
+  C={cls:v('vc'),term:v('ve'),kind:v('vk')};if(!C.cls||!C.term||!C.kind)return alert('সব বাছাই করুন');
+  $('vf').innerHTML=`<div id="vr">${(S.cols[JSON.stringify([C.cls,C.term,C.kind])]||[]).map(colRow).join('')}</div>${btn('+ নতুন column','newCol()')}${btn('Column save','saveCols()')}`;
+}
+function newCol(){$('vr').insertAdjacentHTML('beforeend',colRow({}))}
+async function saveCols(){
+  const cols=[...document.querySelectorAll('.cr')].map(r=>({id:r.dataset.id,name:r.querySelector('.cn').value}));
+  await call('cols',{...C,cols});alert('Column জমা হয়েছে');await load();
+}
+async function addTeacher(){await call($('tid').readOnly?'editTeacher':'teacher',{id:v('tid'),name:v('tname'),email:v('tmail'),pass:v('tpw')});await load()}
+function editT(i){const t=S.teachers[i];$('tid').value=t.id;$('tid').readOnly=true;$('tname').value=t.name;$('tmail').value=t.email||'';$('tpw').placeholder='নতুন password (না বদলালে খালি)'}
+async function delT(i){if(confirm('এই teacher মুছবেন?')){await call('delTeacher',{id:S.teachers[i].id});await load()}}
+async function resetPw(i){
+  const t=S.teachers[i], pass=prompt(t.name+'-এর নতুন default password (৬+ অক্ষর)');
+  if(!pass)return;
+  await call('editTeacher',{id:t.id,name:t.name,email:t.email,pass});alert('Reset হয়েছে। Login করলেই password বদলাতে হবে');
+}
+const TH=['ID','Name','Default Password','Email'];
+function tSample(){const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([TH]),'Teachers');XLSX.writeFile(wb,'teachers.xlsx')}
+async function tUpload(){
+  const file=$('txl').files[0];if(!file)return alert('Excel ফাইল বাছুন');
+  const wb=XLSX.read(await file.arrayBuffer(),{type:'array'});
+  const all=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:false,defval:''});
+  const top=(all[0]||[]).map(x=>String(x).trim().toLowerCase()), at=TH.map(n=>top.indexOf(n.toLowerCase()));
+  if(at.slice(0,3).includes(-1))return alert('প্রথম সারিতে ID, Name, Default Password থাকতে হবে');
+  const rows=all.slice(1).filter(r=>r.join('').trim()).map(r=>at.map(i=>i<0?'':r[i]));
+  const res=await call('teacherBulk',{rows});
+  alert('যোগ হয়েছে: '+res.added+(res.skipped.length?'\nবাদ গেছে (আগে থেকে আছে/ভুল তথ্য): '+res.skipped.join(', '):''));await load();
+}
+function addSite(){add('sites',{name:v('wn'),url:v('wu'),users:[...document.querySelectorAll('.wt:checked')].map(x=>x.value)})}
+async function setSheet(){await call('sheet',{cls:v('sc'),url:v('su')});alert('যুক্ত হয়েছে')}
+const stuMsg=r=>'Save হয়েছে: '+r.n+(r.skip?', আগে থেকে থাকায় বাদ: '+r.skip:'');
+async function upload(){const r=await call('students',{cls:v('uc'),text:$('bulk').value});alert(stuMsg(r))}
+async function entry(){
+  const q={term:v('term'),cls:v('cls'),sec:v('sec'),sub:v('sub'),type:v('term'),kind:v('kind')};
+  if(Object.values(q).some(x=>!x))return alert('সব বাছাই করুন');
+  const admin=S.me.role==='admin', r=await call('entry',q), f=(S.types.find(t=>t.name===q.type)||{}).fields;
+  if(!f)return;
+  const only=colsOf(q.cls,q.term,q.kind,q.sub);
+  if(!only.length){$('out').innerHTML='';return alert('Admin এখনো এই Type 2-এর column ঠিক করেননি')}
+  E={q,f:only,students:r.students};
+  const old=(roll,n)=>(r.marks.find(m=>m[4]===roll&&m[6]===n)||[])[7]||'';
+  $('out').innerHTML=`<table><tr><th>Roll</th><th>Name</th>${only.map(x=>`<th>${h(x.label)}${q.sub===GEN?'':'/'+x.max}</th>`).join('')}</tr>${r.students.map(s=>`<tr><td>${h(s[1])}</td><td>${h(s[2])}</td>${only.map(x=>`<td><input class="m" inputmode="text" style="${q.sub===GEN?'width:150px':''}" value="${h(old(s[1],x.name))}"></td>`).join('')}</tr>`).join('')}</table>${admin?btn('Save / Update','saveMarks()')+btn('Teacher-এর জন্য Unlock','unlock()'):r.locked?'':btn('Save draft','saveMarks()')+btn('Submit','saveMarks(true)')}`;
+  $('out').insertAdjacentHTML('afterbegin',`<p>অবস্থা: ${{draft:'Draft',submitted:'Submitted',unlocked:'Unlocked'}[r.status]||'শুরু হয়নি'}${r.locked?' | Teacher-এর জন্য Locked: '+h(r.locked):''}</p>`);
+  $('out').insertAdjacentHTML('beforeend',S.sites.map((s,i)=>(s.map||{})[partNow()]?btn('⚡ Auto Fill: '+h(s.name),`sendFill(${i})`):'').join(''));
+  if(!admin&&r.locked)document.querySelectorAll('.m').forEach(x=>x.disabled=true);
+}
+function values(){
+  const m=document.querySelectorAll('.m');
+  return E.students.flatMap((s,i)=>E.f.map((f,j)=>({roll:s[1],name:s[2],field:f.name,value:m[i*E.f.length+j].value.trim()})));
+}
+async function saveMarks(submit){
+  const rows=values();
+  if(submit&&!confirm((rows.some(x=>x.value==='')?'কিছু ঘর খালি আছে। ':'')+'Submit করলে lock হয়ে যাবে। Submit করবেন?'))return;
+  await call('marks',{...E.q,rows,submit:!!submit});alert(submit?'Submit হয়েছে':'Save হয়েছে');
+  if(submit)document.querySelectorAll('.m').forEach(x=>x.disabled=true);
+}
+async function unlock(){await call('unlock',E.q);alert('Unlock হয়েছে')}
+const GRADES='80:A+:5\n70:A:4\n60:A-:3.5\n50:B:3\n40:C:2\n33:D:1\n0:F:0';
+let R,L={};
+async function showLayout(){L=await call('layout');$('lt').value=L.top||40;$('lg').value=L.grades||GRADES}
+const read=(id,m)=>new Promise(ok=>{const f=$(id).files[0];if(!f)return ok('');const r=new FileReader();r.onload=()=>ok(r.result);r[m](f)});
+async function saveLayout(){
+  L={html:await read('lh','readAsText')||L.html||'',bg:await read('lb','readAsDataURL')||L.bg||'',top:v('lt'),grades:v('lg')};
+  await call('saveLayout',L);alert('Layout জমা হয়েছে');
+}
+function grade(pct){
+  const g=(L.grades||GRADES).split('\n').map(x=>x.split(':')).sort((a,b)=>b[0]-a[0]).find(x=>pct>=Number(x[0]));
+  return g?{g:g[1],p:Number(g[2])}:{g:'F',p:0};
+}
+const fields=()=>(S.types.find(t=>t.name===R.q.term)||{fields:[]}).fields.filter(f=>uses(R.q.cls,R.q.term,f.name));
+const reg=()=>fields().filter(f=>!S.type2.includes(f.name));
+function result(s){
+  const mine=R.rows.filter(r=>r[4]===s[1]);
+  const has=(f,s)=>{const l=S.csub[JSON.stringify([R.q.cls,R.q.term,f.name])];return !l||l.includes(s)};
+  const own=[];
+  const fixed=own.length?own:((S.ccfg[R.q.cls]||{}).subjects||[]);
+  const subs=fixed.length?[...new Set(fixed)]:[...new Set([...S.assign.filter(a=>a.c===R.q.cls&&a.s===R.q.sec).map(a=>a.sub),...R.rows.map(r=>r[3])])];
+  let total=0,max=0,points=0,fail=false,missing=!subs.length||!reg().length;
+  const list=subs.filter(s=>s!==GEN&&reg().some(f=>has(f,s))).map(sub=>{
+    const parts=[];let got=0,full=0,gap=false;
+    reg().forEach(f=>{
+      if(!has(f,sub)){parts.push('—');return}
+      let sum='';
+      colsOf(R.q.cls,R.q.term,f.name,sub).forEach(c=>{
+        const m=mine.find(r=>r[3]===sub&&r[6]===c.name), x=m?m[7]:'';
+        full+=c.max;
+        if(x==='')gap=true;else{got+=Number(x)||0;sum=Number(sum)+(Number(x)||0)}
+      });
+      parts.push(sum);
+    });
+    const g=grade(full?got*100/full:0);
+    if(sub!==GEN){total+=got;max+=full;points+=g.p;if(!g.p)fail=true}if(gap)missing=true;
+    return{sub,parts,got,full,g:gap||sub===GEN?'—':g.g};
+  });
+  const gpa=missing?'—':fail?'0.00':(points/(list.filter(r=>r.sub!==GEN).length||1)).toFixed(2);
+  return{list,total,max,gpa,grade:missing?'অসম্পূর্ণ':fail?'F':grade(total*100/max).g};
+}
+function page(s){
+  const x=result(s);
+  const table=`<table><tr><th>Subject</th><th>পূর্ণমান</th>${reg().map(f=>`<th>${h(f.name)}</th>`).join('')}<th>মোট প্রাপ্ত</th><th>Grade</th></tr>${x.list.map(r=>`<tr><td>${h(r.sub)}</td><td>${r.full}</td>${r.parts.map(x=>`<td>${h(x)}</td>`).join('')}<td>${r.got}</td><td>${h(r.g)}</td></tr>`).join('')}</table>`;
+  const notes=fields().filter(f=>S.type2.includes(f.name)).flatMap(f=>colsOf(R.q.cls,R.q.term,f.name,GEN).map(c=>`<tr><td>${h(c.label)}</td><td>${h((R.rows.find(r=>r[4]===s[1]&&r[3]===GEN&&r[6]===c.name)||[])[7])}</td></tr>`)).join('');
+  const data={name:h(s[2]),roll:h(s[1]),...Object.fromEntries(S.sfields.map((f,i)=>[f,h(s[i+3])])),father:h(S.sfields.includes('Father')?s[S.sfields.indexOf('Father')+3]:''),class:h(R.q.cls),section:h(R.q.sec),term:h(R.q.term),table:table+(notes?'<br><table>'+notes+'</table>':''),total:x.total+' / '+x.max,gpa:x.gpa,grade:h(x.grade)};
+  const tpl=L.html||'<h2>Marksheet: {{term}}</h2><p>নাম: {{name}}<br>পিতা: {{father}}<br>Class: {{class}}, Section: {{section}}, Roll: {{roll}}</p>{{table}}<p>মোট: {{total}} | GPA: {{gpa}} | Grade: {{grade}}</p>';
+  return `<div class="pg">${L.bg?`<img class="bg" src="${L.bg}">`:''}<div class="in">${tpl.replace(/\{\{([^}]+)\}\}/g,(m,k)=>k in data?data[k]:m)}</div></div>`;
+}
+function printSheets(i){
+  const w=window.open('');if(!w)return alert('Popup চালু করুন');
+  const list=i<0?R.students:[R.students[i]];
+  w.document.write(`<meta charset="utf-8"><style>@page{size:A4;margin:0}body{margin:0;font-family:sans-serif}.pg{position:relative;width:210mm;height:296mm;overflow:hidden;break-after:page}.bg{position:absolute;width:100%;height:100%}.in{position:relative;padding:${Number(L.top)||40}mm 18mm 0}table{width:100%;border-collapse:collapse}td,th{border:1px solid #333;padding:5px}</style>${list.map(page).join('')}`);
+  w.document.close();setTimeout(()=>w.print(),700);
+}
+async function report(){
+  const q={term:v('term'),cls:v('cls'),sec:v('sec')};
+  if(Object.values(q).some(x=>!x))return alert('সব বাছাই করুন');
+  L=await call('layout');R={q,...await call('report',q)};
+  R.students.sort((a,b)=>a[1].localeCompare(b[1],undefined,{numeric:true}));
+  $('out').innerHTML=R.students.length?btn('সবার marksheet print','printSheets(-1)')+`<table><tr>${['Roll','Name','মোট','GPA','Grade',''].map(x=>`<th>${x}</th>`).join('')}</tr>${R.students.map((s,i)=>{const x=result(s);return`<tr><td>${h(s[1])}</td><td>${h(s[2])}</td><td>${x.total}/${x.max}</td><td>${x.gpa}</td><td>${h(x.grade)}</td><td>${btn('Print',`printSheets(${i})`)}</td></tr>`}).join('')}</table>`:'কোনো student নেই';
+}
+const fieldNames=part=>['roll',...new Set(part==='t2'?Object.values(S.cols).flat().filter(c=>c.sub===GEN).map(c=>c.name):S.typeNames)];
+/* এই দুটি function অন্য website-এ bookmark হিসেবে চলে */
+function mapperRun(host,names){
+  if(location.hostname!==host)return alert('ভুল website');
+  const got={};let n=0;
+  const bar=document.createElement('div'),msg=document.createElement('span'),skip=document.createElement('button');
+  bar.style.cssText='position:fixed;bottom:0;left:0;right:0;z-index:2147483647;background:#0f5c4a;color:#fff;padding:14px';
+  skip.type='button';skip.textContent='বাদ দিন';bar.append(msg,' ',skip);document.body.append(bar);
+  const say=()=>msg.textContent=n?names[n]+' লেখার ঘরে click করুন':'যেকোনো student-এর Roll লেখাটিতে click করুন';
+  const done=()=>{
+    document.removeEventListener('click',click,true);document.removeEventListener('keydown',key,true);bar.remove();
+    const all=Object.values(got);let row=got.roll.parentElement;
+    while(!all.every(e=>row.contains(e)))row=row.parentElement;
+    const path=e=>{const p=[];while(e!==row){p.unshift(Array.from(e.parentElement.children).indexOf(e));e=e.parentElement}return p};
+    const tags=[];for(let e=row;e&&e!==document.body;e=e.parentElement)tags.unshift(e.tagName.toLowerCase());
+    const f={};for(const k in got)f[k]=path(got[k]);
+    prompt('এটি copy করে অ্যাপে paste করুন',JSON.stringify({rows:['body',...tags].join('>'),f}));
+  };
+  const next=()=>{++n<names.length?say():done()};
+  const click=e=>{
+    if(e.target===skip){if(n)next();return}
+    if(bar.contains(e.target))return;
+    e.preventDefault();e.stopPropagation();got[names[n]]=e.target;next();
+  };
+  const key=e=>{
+    if(e.key==='Escape'){e.preventDefault();if(n)next()}
+    else if(e.key==='Enter'&&e.target!==document.body)click(e);
+  };
+  document.addEventListener('click',click,true);document.addEventListener('keydown',key,true);say();
+}
+function fillRun(host,data,map){
+  if(location.hostname!==host)return alert('ভুল website');
+  const box='input:not([type=hidden]):not([type=checkbox]):not([type=radio]),select,textarea,[contenteditable=true]';
+  let n=0,first;
+  document.querySelectorAll(map.rows).forEach(row=>{
+    const at=p=>p.reduce((e,i)=>e&&e.children[i],row),r=at(map.f.roll);if(!r)return;
+    const inner=r.matches(box)?r:r.querySelector(box);
+    const v=data[String(inner&&inner.value!==undefined?inner.value:r.innerText).trim()];if(!v)return;
+    for(const k in v){
+      let e=map.f[k]&&at(map.f[k]);if(e&&!e.matches(box))e=e.querySelector(box);
+      if(!e||v[k]==='')continue;
+      e.focus();e.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true}));
+      if(e.isContentEditable)e.textContent=v[k];
+      else Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e),'value').set.call(e,v[k]);
+      e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new KeyboardEvent('keyup',{bubbles:true}));
+      e.dispatchEvent(new Event('change',{bubbles:true}));e.blur();first=first||e;n++;
+    }
+  });
+  alert(n+' টি ঘর পূরণ হয়েছে');if(first)first.focus();
+}
+/* prompt() লম্বা লেখা কেটে ফেলে, তাই নিজের বাক্সে পুরো কোড দেখাই */
+function showCode(code,title){
+  if($('bm'))$('bm').remove();
+  $('app').insertAdjacentHTML('afterbegin',`<section id="bm"><h3>${title}</h3><textarea id="bmt" rows="5" readonly></textarea>${btn('পুরো কোড Copy','copyCode()')}${btn('বন্ধ',"$('bm').remove()")}</section>`);
+  $('bmt').value=code;$('bm').scrollIntoView();
+}
+const bookmark=(fn,...args)=>showCode('javascript:'+encodeURIComponent(`(${fn})(${args.map(a=>JSON.stringify(a)).join(',')})`),'Bookmark-এর কোড');
+function copyCode(){
+  $('bmt').select();
+  alert(document.execCommand('copy')?'পুরো কোড copy হয়েছে':'বাক্সে click করে Ctrl+A, তারপর Ctrl+C চাপুন');
+}
+const hostOf=i=>new URL(S.sites[i].url).hostname;
+function mapping(i){
+  $('map').innerHTML=box('Mapping: '+h(S.sites[i].name),`<p>১. কোডটি bookmark করুন। ২. ওই website-এর entry পেজে bookmark চেপে ঘরগুলোতে click করুন। ৩. পাওয়া লেখাটি paste করে Save দিন।</p>${[['t','Type'],['t2','Type 2']].map(([p,t])=>`<div class="row"><b>${t}</b> ${btn('Mapping কোড copy',`mapper(${i},'${p}')`)} <input id="mj_${p}" placeholder="এখানে paste"> ${btn('Save',`saveMap(${i},'${p}')`)} ${(S.sites[i].map||{})[p]?'✓':''}</div>`).join('')}`);
+}
+function mapper(i,part){
+  const names=fieldNames(part);
+  if(names.length<2)return alert(part==='t2'?'আগে Type 2-এর column যোগ করুন':'আগে Type যোগ করুন');
+  bookmark(mapperRun,hostOf(i),names);
+}
+async function saveMap(i,part){
+  let m;try{m=JSON.parse(v('mj_'+part))}catch(e){}
+  if(!m||!m.rows||!m.f||!m.f.roll)return alert('সঠিক mapping paste করুন');
+  await call('siteMap',{index:i,map:{...(S.sites[i].map||{}),[part]:m}});alert('Mapping জমা হয়েছে');await load();
+}
+/* extension-কে নম্বর পাঠিয়ে website খোলে */
+const partNow=()=>E.q.sub===GEN?'t2':'t';
+function sendFill(i){
+  if(!window.AndroidApp&&!document.documentElement.dataset.autofill)return alert('এই কম্পিউটারে School Auto Fill extension চালু নেই, admin-কে জানান');
+  const site=S.sites[i],data={};
+  values().forEach(x=>{const f=E.f.find(f=>f.name===x.field);(data[x.roll]=data[x.roll]||{})[f.label]=x.value});
+  if(window.AndroidApp){
+    const args=[new URL(site.url).hostname,data,site.map[partNow()]].map(x=>JSON.stringify(x)).join(',');
+    return AndroidApp.open(site.url,`(${fillRun})(${args})`);
+  }
+  document.dispatchEvent(new CustomEvent('school-autofill',{detail:JSON.stringify({host:new URL(site.url).hostname,map:site.map[partNow()],data})}));
+  window.open(site.url,'_blank');
+}
+/* ---------- Fees ---------- */
+let FL,FQ,FR=[];
+function feesView(){
+  const admin=S.me.role==='admin';
+  let p=box('Fees Collection',`<div class="row">${sel('pc',S.classes,'Class')}${sel('ps',S.sections,'Section')}${btn('দেখুন','feeList()')}</div><div id="fp"></div><div id="fl"></div>`);
+  if(admin)p+=box('Fees-এর Purpose',S.fees.map((x,i)=>`<div class="row">${h(x)} ${btn('×',`feeDel(${i})`)}</div>`).join('')+`<div class="row">${inp('pn','যেমন Tuition, Exam')}${btn('Add','feeAdd()')}</div>`)+
+    box('Class অনুযায়ী সর্বোচ্চ Fees',`${sel('mf',S.classes,'Class')} ${btn('দেখুন','feeMaxView()')}<div id="mx2"></div>`)+
+    box('Fees Report কে দেখবে',S.teachers.map(t=>`<label><input type="checkbox" class="fv" value="${h(t.id)}" ${S.feeView.includes(t.id)?'checked':''}> ${h(t.name)}</label><br>`).join('')+btn('Save','feeViewers()'));
+  return p;
+}
+const feeMaxOf=(c,p)=>S.feeMax[JSON.stringify([c,p])];
+async function feeAdd(){await call('feeAdd',{name:v('pn')});await load()}
+async function feeDel(i){if(confirm('Purpose মুছবেন?')){await call('feeDel',{name:S.fees[i]});await load()}}
+function feeMaxView(){
+  const c=v('mf');if(!c)return alert('Class বাছুন');
+  $('mx2').dataset.c=c;
+  $('mx2').innerHTML=S.fees.map((p,i)=>`<div class="row">${h(p)} ₹<input type="number" class="fm" data-i="${i}" value="${feeMaxOf(c,p)||''}"></div>`).join('')+btn('Fees save','feeMaxSave()');
+}
+async function feeMaxSave(){
+  const vals={};document.querySelectorAll('.fm').forEach(e=>vals[S.fees[e.dataset.i]]=e.value);
+  await call('feeMax',{cls:$('mx2').dataset.c,vals});alert('জমা হয়েছে');await load();
+}
+async function feeViewers(){await call('feeViewers',{ids:[...document.querySelectorAll('.fv:checked')].map(x=>x.value)});alert('জমা হয়েছে');await load()}
+async function feeList(){
+  FQ={cls:v('pc'),sec:v('ps')};if(!FQ.cls||!FQ.sec)return alert('Class ও Section বাছুন');
+  FL=await call('feeList',FQ);$('fp').innerHTML='';
+  $('fl').innerHTML=FL.students.length?`<table><tr><th>Roll</th><th>Name</th><th>Paid</th><th></th></tr>${FL.students.map((s,i)=>`<tr><td>${h(s[0])}</td><td>${h(s[1])}</td><td>₹${FL.paid.filter(r=>r[3]===s[0]).reduce((a,r)=>a+Number(r[6]),0)}</td><td>${btn('Collect',`feeOpen(${i})`)}</td></tr>`).join('')}</table>`:'কোনো student নেই';
+}
+function feeOpen(i){
+  const[roll,name]=FL.students[i],admin=S.me.role==='admin';
+  $('fp').innerHTML=box(h(name)+' (Roll '+h(roll)+')',S.fees.map((p,j)=>{
+    const r=FL.paid.find(x=>x[3]===roll&&x[5]===p),max=feeMaxOf(FQ.cls,p);
+    if(r)return `<div class="row">🔒 <b>${h(p)}</b> ₹${h(r[6])} Paid, received by <b>${h(r[8])}</b> (${h(r[0])}) ${admin?btn('Unlock',`feeUnlock(${i},${j})`):''}</div>`;
+    return max?`<div class="row"><label><input type="checkbox" class="fc" data-j="${j}"> ${h(p)}</label> ₹<input type="number" id="fa${j}" value="${max}" max="${max}"></div>`:'';
+  }).join('')+btn('Paid',`feePay(${i})`));
+  $('fp').scrollIntoView();
+}
+async function feePay(i){
+  const items=[...document.querySelectorAll('.fc:checked')].map(e=>({p:S.fees[e.dataset.j],amount:$('fa'+e.dataset.j).value}));
+  if(!items.length)return alert('Purpose বাছুন');
+  const total=items.reduce((a,x)=>a+Number(x.amount),0);
+  if(!confirm('₹'+total+' Paid করবেন? এটি lock হয়ে যাবে'))return;
+  await call('feePay',{...FQ,roll:FL.students[i][0],items});await feeList();feeOpen(i);
+}
+async function feeUnlock(i,j){
+  if(!confirm('Unlock করলে এই payment বাতিল হবে। করবেন?'))return;
+  await call('feeUnlock',{...FQ,roll:FL.students[i][0],purpose:S.fees[j]});await feeList();feeOpen(i);
+}
+function sumView(){
+  const now=new Date(), today=new Date(now-now.getTimezoneOffset()*60000).toISOString().slice(0,10);
+  return box('Fees Summary Report',`<div class="row"><label>Date <input type="date" id="sd" value="${today}"></label>${sel('sk',S.classes,'সব Class')}<label>Session বছর <input type="number" id="sy" value="${now.getFullYear()}"></label><select id="sm"><option value="1">জানুয়ারি–ডিসেম্বর</option><option value="4">এপ্রিল–মার্চ</option></select>${btn('দেখুন','feeSummary()')}${btn('Print',"feePrint('sum')")}</div><div id="sum"></div>`);
+}
+async function feeSummary(){
+  const q={date:v('sd'),cls:v('sk'),year:v('sy'),start:v('sm')}, r=await call('feeSummary',q);
+  const total=a=>a.reduce((s,x)=>s+Number(x[6]),0);
+  const by=(title,a)=>{const m={};a.forEach(x=>m[x[5]]=(m[x[5]]||0)+Number(x[6]));return `<h3>${h(title)}: ₹${total(a)}</h3>`+table(['Purpose','টাকা'],Object.entries(m).map(([p,n])=>[p,'₹'+n]))};
+  const due=r.dues.reduce((s,x)=>s+x[7],0), name=q.cls?'Class '+q.cls:'সব Class', ses='Session '+q.year+(q.start==='4'?'-'+(Number(q.year)+1):'');
+  $('sum').innerHTML=by(q.date+' তারিখের মোট collection',r.day)+by(name+' ('+ses+')',r.cls)+by(ses+' (পুরো স্কুল)',r.session)+
+    `<h3>বাকি Fees, ${h(name)}: ₹${due}</h3>`+table(['Class','Section','Roll','Name','Purpose','ধার্য','জমা','বাকি'],r.dues);
+}
+function repView(){
+  return box('Fees Report',`<div class="row"><label>থেকে ${inp('rf','','date')}</label><label>পর্যন্ত ${inp('rt','','date')}</label>${sel('rc',S.classes,'সব Class')}${sel('rg',S.feeTeachers,'সব Teacher')}${btn('Report','feeReport()')}${btn('Print','feePrint()')}</div><div id="rep"></div>`);
+}
+const table=(head,rows)=>`<table><tr>${head.map(x=>`<th>${x}</th>`).join('')}</tr>${rows.map(r=>`<tr>${r.map(x=>`<td>${h(x)}</td>`).join('')}</tr>`).join('')}</table>`;
+async function feeReport(){
+  FR=await call('feeReport',{from:v('rf'),to:v('rt'),cls:v('rc'),teacher:v('rg')});
+  const sum=cols=>{const m={};FR.forEach(r=>{const k=JSON.stringify(cols.map(c=>r[c]));m[k]=(m[k]||0)+Number(r[6])});return Object.keys(m).sort().map(k=>[...JSON.parse(k),'₹'+m[k]])};
+  $('rep').innerHTML=`<h3>মোট: ₹${FR.reduce((a,r)=>a+Number(r[6]),0)}</h3>`+
+    [['তারিখ অনুযায়ী',['Date'],[0]],['Class অনুযায়ী',['Class'],[1]],['Teacher অনুযায়ী',['Teacher'],[8]],['তারিখ, Class, Teacher ও Purpose',['Date','Class','Teacher','Purpose'],[0,1,8,5]]].map(([t,head,c])=>`<h3>${t}</h3>`+table([...head,'টাকা'],sum(c))).join('')+
+    '<h3>বিস্তারিত</h3>'+table(['Date','Class','Section','Roll','Name','Purpose','₹','Received by'],FR.map(r=>[0,1,2,3,4,5,6,8].map(i=>r[i])));
+}
+function feePrint(id='rep'){
+  if(!$(id).innerHTML)return alert('আগে Report দেখুন');
+  const w=window.open('');if(!w)return alert('Popup চালু করুন');
+  w.document.write('<meta charset="utf-8"><style>body{font-family:sans-serif}table{width:100%;border-collapse:collapse;font-size:12px}td,th{border:1px solid #333;padding:4px;text-align:left}</style><h2>Fees Report</h2>'+$(id).innerHTML);
+  w.document.close();setTimeout(()=>w.print(),600);
+}
+loginView();
+</script></body></html>
